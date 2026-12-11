@@ -3,5 +3,5 @@ google-genai
 anthropic
 openai
 pypdf
-faiss-cpu
+scikit-learn
 numpy
