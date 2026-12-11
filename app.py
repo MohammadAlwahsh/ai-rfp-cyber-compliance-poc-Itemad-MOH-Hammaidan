@@ -8,19 +8,53 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 import numpy as np
 import io
+import time
 
 st.set_page_config(page_title="Universal Multi-LLM RFP & Security Auditor", page_icon="🛡️", layout="wide")
 st.title("🛡️ المساعد الذكي الشامل لتحليل المناقصات والتدقيق الأمني (Universal Multi-LLM RAG)")
-st.markdown("**معمارية ذكاء اصطناعي هجينة (Local Hybrid Retrieval + Multi-LLM Router) تدعم 7 مزودين عالميين وتوثق الإجابات بأرقام الصفحات.**")
+st.markdown("**معمارية ذكاء اصطناعي هجينة (Local Hybrid Retrieval + Multi-LLM Router with Auto-Fallback) تدعم 7 مزودين عالميين وتوثق الإجابات بأرقام الصفحات.**")
 
 PROVIDERS = {
-    "Google Gemini (مجاني)": {"type": "gemini", "model": "gemini-3.5-flash-lite", "label": "مفتاح Google Gemini API (مجاني):"},
-    "FreeAI / OpenRouter (توجيه مجاني تلقائي)": {"type": "openai", "url": "https://openrouter.ai", "model": "openrouter/free", "label": "مفتاح OpenRouter / FreeAI API:"},
-    "Anthropic Claude (Claude 3.5 Sonnet)": {"type": "anthropic", "model": "claude-3-5-sonnet-latest", "label": "مفتاح Anthropic Claude API:"},
-    "OpenAI ChatGPT (GPT-4o-mini)": {"type": "openai", "url": "https://openai.com", "model": "gpt-4o-mini", "label": "مفتاح OpenAI API:"},
-    "xAI Grok (Grok-2)": {"type": "openai", "url": "https://x.ai", "model": "grok-2-latest", "label": "مفتاح xAI (Grok) API:"},
-    "DeepSeek (DeepSeek-Chat)": {"type": "openai", "url": "https://deepseek.com", "model": "deepseek-chat", "label": "مفتاح DeepSeek API:"},
-    "Z.ai / Zhipu (GLM-4-Plus)": {"type": "openai", "url": "https://bigmodel.cn", "model": "glm-4-plus", "label": "مفتاح Z.ai (Zhipu GLM) API:"}
+    "Google Gemini (مجاني مع تبديل تلقائي عند الازدحام)": {
+        "type": "gemini",
+        "models": ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-2.5-flash-lite", "gemini-2.0-flash"],
+        "label": "مفتاح Google Gemini API (مجاني):"
+    },
+    "FreeAI / OpenRouter (توجيه مجاني تلقائي)": {
+        "type": "openai",
+        "url": "https://openrouter.ai",
+        "model": "openrouter/free",
+        "label": "مفتاح OpenRouter / FreeAI API:"
+    },
+    "Anthropic Claude (Claude 3.5 Sonnet)": {
+        "type": "anthropic",
+        "model": "claude-3-5-sonnet-latest",
+        "label": "مفتاح Anthropic Claude API:"
+    },
+    "OpenAI ChatGPT (GPT-4o-mini)": {
+        "type": "openai",
+        "url": "https://openai.com",
+        "model": "gpt-4o-mini",
+        "label": "مفتاح OpenAI API:"
+    },
+    "xAI Grok (Grok-2)": {
+        "type": "openai",
+        "url": "https://x.ai",
+        "model": "grok-2-latest",
+        "label": "مفتاح xAI (Grok) API:"
+    },
+    "DeepSeek (DeepSeek-Chat)": {
+        "type": "openai",
+        "url": "https://deepseek.com",
+        "model": "deepseek-chat",
+        "label": "مفتاح DeepSeek API:"
+    },
+    "Z.ai / Zhipu (GLM-4-Plus)": {
+        "type": "openai",
+        "url": "https://bigmodel.cn",
+        "model": "glm-4-plus",
+        "label": "مفتاح Z.ai (Zhipu GLM) API:"
+    }
 }
 
 with st.sidebar:
@@ -30,7 +64,8 @@ with st.sidebar:
     api_key = st.text_input(cfg["label"], type="password")
     mode = st.selectbox("وضع التحليل:", ["تحليل كراسات المناقصات الحكومية (RFP & Bid Analysis)", "تدقيق الأمن السيبراني والشبكات (Cybersecurity & Policy Audit)"])
     max_pages = st.slider("الحد الأقصى للصفحات المفهرسة:", 10, 300, 150)
-    st.info(f"النموذج النشط:\n**{cfg['model']}**\n\nالفهرسة: محلية فورية (Zero API Quota)")
+    active_model_display = cfg["models"][0] if cfg["type"] == "gemini" else cfg["model"]
+    st.info(f"النموذج الأساسي:\n**{active_model_display}**\n\nالفهرسة: محلية فورية + حماية من الازدحام")
 
 @st.cache_data
 def build_local_index(file_bytes, limit):
@@ -54,16 +89,30 @@ def ask_llm(cfg, key, sys_p, u_msg):
     clean_key = key.strip()
     if cfg["type"] == "gemini":
         g_client = genai.Client(api_key=clean_key)
-        r = g_client.models.generate_content(model=cfg["model"], contents=u_msg, config=types.GenerateContentConfig(system_instruction=sys_p, temperature=0.1))
-        return r.text
+        last_err = None
+        for m_name in cfg["models"]:
+            try:
+                r = g_client.models.generate_content(
+                    model=m_name,
+                    contents=u_msg,
+                    config=types.GenerateContentConfig(system_instruction=sys_p, temperature=0.1)
+                )
+                return r.text, m_name
+            except Exception as e:
+                last_err = e
+                if "503" in str(e) or "429" in str(e) or "404" in str(e):
+                    time.sleep(1)
+                    continue
+                raise e
+        raise last_err
     elif cfg["type"] == "anthropic":
         c = anthropic.Anthropic(api_key=clean_key)
         r = c.messages.create(model=cfg["model"], max_tokens=2048, temperature=0.1, system=sys_p, messages=[{"role": "user", "content": u_msg}])
-        return r.content[0].text
+        return r.content[0].text, cfg["model"]
     else:
         o = OpenAI(api_key=clean_key, base_url=cfg["url"])
         r = o.chat.completions.create(model=cfg["model"], temperature=0.1, messages=[{"role": "system", "content": sys_p}, {"role": "user", "content": u_msg}])
-        return r.choices[0].message.content
+        return r.choices[0].message.content, cfg["model"]
 
 uploaded = st.file_uploader("ارفع ملف PDF (كراسة شروط أو وثيقة سياسات أمن شبكات)", type=["pdf"])
 
@@ -89,10 +138,10 @@ if uploaded:
                         retrieved = [chunks[i] for i in top_indices]
                         ctx = "\n".join([f"--- [صفحة {x['page']}] ---\n{x['text']}" for x in retrieved])
                         sys_prompt = f"أنت مهندس نشر ميداني للذكاء الاصطناعي وخبير أمن سيبراني. الوضع: {mode}. وثق كل معلومة بذكر رقم الصفحة [صفحة X] بناءً على السياق المرفق فقط. إذا لم تجد الإجابة قل بوضوح: غير مذكورة في النص المستخرج."
-                        ans = ask_llm(cfg, api_key, sys_prompt, f"السياق:\n{ctx}\n\nالسؤال: {query}")
+                        ans, used_model = ask_llm(cfg, api_key, sys_prompt, f"السياق:\n{ctx}\n\nالسؤال: {query}")
                         col1, col2 = st.columns([2, 1])
                         with col1:
-                            st.subheader(f"💡 نتيجة التحليل ({selected}):")
+                            st.subheader(f"💡 نتيجة التحليل (النموذج: {used_model}):")
                             st.markdown(ans)
                         with col2:
                             st.subheader("📑 الأدلة المرجعية:")
