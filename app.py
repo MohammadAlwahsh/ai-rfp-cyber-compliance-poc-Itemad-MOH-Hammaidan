@@ -20,11 +20,11 @@ PROVIDERS = {
         "models": ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-2.5-flash-lite", "gemini-2.0-flash"],
         "label": "مفتاح Google Gemini API (مجاني):"
     },
-    "FreeAI / OpenRouter (Llama 3.3 70B المجاني)": {
+    "FreeAI / OpenRouter (توجيه مجاني تلقائي - openrouter/free)": {
         "type": "openai",
         "host": "openrouter.ai",
         "path": "/api/v1",
-        "model": "meta-llama/llama-3.3-70b-instruct:free",
+        "model": "openrouter/free",
         "label": "مفتاح OpenRouter / FreeAI API:"
     },
     "Anthropic Claude (Claude 3.5 Sonnet)": {
