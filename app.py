@@ -11,8 +11,8 @@ import io
 import time
 
 st.set_page_config(page_title="Universal Multi-LLM RFP & Security Auditor", page_icon="🛡️", layout="wide")
-st.title("🛡️ المساعد الذكي الشامل لتحليل المناقصات والتدقيق الأمني (Universal Multi-LLM RAG)")
-st.markdown("**معمارية ذكاء اصطناعي هجينة (Local Hybrid Retrieval + Multi-LLM Router with Auto-Fallback) تدعم 7 مزودين عالميين وتوثق الإجابات بأرقام الصفحات.**")
+st.title("🛡️ المساعد الذكي الشامل لتحليل المناقصات والتدقيق الأمني (Multi-Doc RAG)")
+st.markdown("**معمارية ذكاء اصطناعي مؤسسية تدعم رفع وتحليل عدة ملفات PDF معاً عبر 7 مزودين عالميين وتوثق الإجابات باسم الملف ورقم الصفحة.**")
 
 PROVIDERS = {
     "Google Gemini (مجاني مع تبديل تلقائي عند الازدحام)": {
@@ -68,27 +68,30 @@ with st.sidebar:
     cfg = PROVIDERS[selected]
     api_key = st.text_input(cfg["label"], type="password")
     mode = st.selectbox("وضع التحليل:", ["تحليل كراسات المناقصات الحكومية (RFP & Bid Analysis)", "تدقيق الأمن السيبراني والشبكات (Cybersecurity & Policy Audit)"])
-    max_pages = st.slider("الحد الأقصى للصفحات المفهرسة:", 10, 300, 150)
+    max_pages = st.slider("الحد الأقصى للصفحات لكل ملف:", 10, 300, 150)
     active_model_display = cfg["models"][0] if cfg["type"] == "gemini" else cfg["model"]
-    st.info(f"النموذج الأساسي:\n**{active_model_display}**\n\nالفهرسة: محلية فورية + حماية من الازدحام")
+    st.info(f"النموذج الأساسي:\n**{active_model_display}**\n\nيدعم: تعدد الملفات + فهرسة محلية فورية")
 
 @st.cache_data
-def build_local_index(file_bytes, limit):
-    reader = PdfReader(io.BytesIO(file_bytes))
+def build_multi_doc_index(files_data, limit):
     chunks = []
-    for p in range(min(len(reader.pages), limit)):
-        txt = reader.pages[p].extract_text()
-        if txt and txt.strip():
-            clean = " ".join(txt.split())
-            for i in range(0, len(clean), 1200):
-                sub = clean[i:i+1200]
-                if len(sub) > 50:
-                    chunks.append({"text": sub, "page": p + 1})
+    total_pages_all = 0
+    for f_name, f_bytes in files_data:
+        reader = PdfReader(io.BytesIO(f_bytes))
+        total_pages_all += len(reader.pages)
+        for p in range(min(len(reader.pages), limit)):
+            txt = reader.pages[p].extract_text()
+            if txt and txt.strip():
+                clean = " ".join(txt.split())
+                for i in range(0, len(clean), 1200):
+                    sub = clean[i:i+1200]
+                    if len(sub) > 50:
+                        chunks.append({"text": sub, "page": p + 1, "file": f_name})
     if not chunks:
-        return None, None, len(reader.pages)
+        return None, None, total_pages_all
     vectorizer = TfidfVectorizer(ngram_range=(1, 2))
     matrix = vectorizer.fit_transform([c["text"] for c in chunks])
-    return chunks, (vectorizer, matrix), len(reader.pages)
+    return chunks, (vectorizer, matrix), total_pages_all
 
 def ask_llm(cfg, key, sys_p, u_msg):
     clean_key = key.strip()
@@ -120,39 +123,43 @@ def ask_llm(cfg, key, sys_p, u_msg):
         r = o.chat.completions.create(model=cfg["model"], temperature=0.1, messages=[{"role": "system", "content": sys_p}, {"role": "user", "content": u_msg}])
         return r.choices[0].message.content, cfg["model"]
 
-uploaded = st.file_uploader("ارفع ملف PDF (كراسة شروط أو وثيقة سياسات أمن شبكات)", type=["pdf"])
+uploaded_files = st.file_uploader(
+    "ارفع ملف أو عدة ملفات PDF معاً (كراسة الشروط، الشروط الخاصة، الملاحق، أو سياسات الأمن)",
+    type=["pdf"],
+    accept_multiple_files=True
+)
 
-if uploaded:
-    f_bytes = uploaded.getvalue()
-    chunks, index_data, total_p = build_local_index(f_bytes, max_pages)
+if uploaded_files:
+    files_payload = [(f.name, f.getvalue()) for f in uploaded_files]
+    chunks, index_data, total_p = build_multi_doc_index(files_payload, max_pages)
     if not chunks:
-        st.error("تعذر استخراج النص. تأكد أن الملف نصي وليس صوراً ممسوحة ضوئياً.")
+        st.error("تعذر استخراج النص. تأكد أن الملفات نصية وليست صوراً ممسوحة ضوئياً.")
     else:
-        st.success(f"تمت فهرسة {len(chunks)} مقطعاً (من {min(total_p, max_pages)} صفحة من أصل {total_p}) محلياً خلال ثوانٍ!")
+        st.success(f"تم جمع وفهرسة {len(chunks)} مقطعاً من {len(uploaded_files)} ملفات (إجمالي {total_p} صفحة) محلياً خلال ثوانٍ!")
         if not api_key:
             st.warning(f"⚠️ يرجى إدخال {cfg['label']} في القائمة الجانبية لبدء طرح الأسئلة.")
         else:
-            query = st.text_input("اطرح سؤالك التحليلي (بالعربية أو الإنجليزية):")
+            query = st.text_input("اطرح سؤالك التحليلي عبر جميع الوثائق المرفوعة:")
             if query:
                 try:
-                    with st.spinner(f"جاري التحليل باستخدام {selected}..."):
+                    with st.spinner(f"جاري البحث في {len(uploaded_files)} ملفات والتحليل باستخدام {selected}..."):
                         vectorizer, matrix = index_data
                         q_vec = vectorizer.transform([query])
                         scores = cosine_similarity(q_vec, matrix).flatten()
-                        top_k = min(8, len(chunks))
+                        top_k = min(10, len(chunks))
                         top_indices = np.argsort(scores)[::-1][:top_k]
                         retrieved = [chunks[i] for i in top_indices]
-                        ctx = "\n".join([f"--- [صفحة {x['page']}] ---\n{x['text']}" for x in retrieved])
-                        sys_prompt = f"أنت مهندس نشر ميداني للذكاء الاصطناعي وخبير أمن سيبراني. الوضع: {mode}. وثق كل معلومة بذكر رقم الصفحة [صفحة X] بناءً على السياق المرفق فقط. إذا لم تجد الإجابة قل بوضوح: غير مذكورة في النص المستخرج."
-                        ans, used_model = ask_llm(cfg, api_key, sys_prompt, f"السياق:\n{ctx}\n\nالسؤال: {query}")
+                        ctx = "\n".join([f"--- [ملف: {x['file']} | صفحة {x['page']}] ---\n{x['text']}" for x in retrieved])
+                        sys_prompt = f"أنت مهندس نشر ميداني للذكاء الاصطناعي وخبير أمن سيبراني. الوضع: {mode}. وثق كل معلومة بذكر اسم الملف ورقم الصفحة [اسم الملف - صفحة X] بناءً على السياق المرفق فقط. إذا لم تجد الإجابة قل بوضوح: غير مذكورة في النصوص المستخرجة."
+                        ans, used_model = ask_llm(cfg, api_key, sys_prompt, f"السياق المجمع من الوثائق:\n{ctx}\n\nالسؤال: {query}")
                         col1, col2 = st.columns([2, 1])
                         with col1:
-                            st.subheader(f"💡 نتيجة التحليل (النموذج: {used_model}):")
+                            st.subheader(f"💡 نتيجة التحليل المجمّع (النموذج: {used_model}):")
                             st.markdown(ans)
                         with col2:
-                            st.subheader("📑 الأدلة المرجعية:")
+                            st.subheader("📑 الأدلة المرجعية من الوثائق:")
                             for item in retrieved:
-                                with st.expander(f"مرجع من صفحة {item['page']}"):
+                                with st.expander(f"{item['file']} — صفحة {item['page']}"):
                                     st.write(item["text"])
                 except Exception as e:
                     st.error(f"حدث خطأ أثناء الاتصال بالنموذج: {e}")
