@@ -20,10 +20,11 @@ PROVIDERS = {
         "models": ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-2.5-flash-lite", "gemini-2.0-flash"],
         "label": "مفتاح Google Gemini API (مجاني):"
     },
-    "FreeAI / OpenRouter (توجيه مجاني تلقائي)": {
+    "FreeAI / OpenRouter (Llama 3.3 70B المجاني)": {
         "type": "openai",
-        "url": "https://openrouter.ai",
-        "model": "openrouter/free",
+        "host": "openrouter.ai",
+        "path": "/api/v1",
+        "model": "meta-llama/llama-3.3-70b-instruct:free",
         "label": "مفتاح OpenRouter / FreeAI API:"
     },
     "Anthropic Claude (Claude 3.5 Sonnet)": {
@@ -33,25 +34,29 @@ PROVIDERS = {
     },
     "OpenAI ChatGPT (GPT-4o-mini)": {
         "type": "openai",
-        "url": "https://openai.com",
+        "host": "https://openai.com",
+        "path": "/v1",
         "model": "gpt-4o-mini",
         "label": "مفتاح OpenAI API:"
     },
     "xAI Grok (Grok-2)": {
         "type": "openai",
-        "url": "https://x.ai",
+        "host": "api.x.ai",
+        "path": "/v1",
         "model": "grok-2-latest",
         "label": "مفتاح xAI (Grok) API:"
     },
     "DeepSeek (DeepSeek-Chat)": {
         "type": "openai",
-        "url": "https://deepseek.com",
+        "host": "https://deepseek.com",
+        "path": "",
         "model": "deepseek-chat",
         "label": "مفتاح DeepSeek API:"
     },
     "Z.ai / Zhipu (GLM-4-Plus)": {
         "type": "openai",
-        "url": "https://bigmodel.cn",
+        "host": "open.bigmodel.cn",
+        "path": "/api/paas/v4",
         "model": "glm-4-plus",
         "label": "مفتاح Z.ai (Zhipu GLM) API:"
     }
@@ -110,7 +115,8 @@ def ask_llm(cfg, key, sys_p, u_msg):
         r = c.messages.create(model=cfg["model"], max_tokens=2048, temperature=0.1, system=sys_p, messages=[{"role": "user", "content": u_msg}])
         return r.content[0].text, cfg["model"]
     else:
-        o = OpenAI(api_key=clean_key, base_url=cfg["url"])
+        full_base_url = "https://" + cfg["host"] + cfg["path"]
+        o = OpenAI(api_key=clean_key, base_url=full_base_url)
         r = o.chat.completions.create(model=cfg["model"], temperature=0.1, messages=[{"role": "system", "content": sys_p}, {"role": "user", "content": u_msg}])
         return r.choices[0].message.content, cfg["model"]
 
