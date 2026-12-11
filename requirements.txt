@@ -1,5 +1,7 @@
 streamlit
 google-genai
+anthropic
+openai
 pypdf
 faiss-cpu
 numpy
