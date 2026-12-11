@@ -1,9 +1,8 @@
 # 🛡️ Enterprise Multi-LLM RFP & Cybersecurity Compliance Auditor (Multi-Doc RAG)
 
-[![Streamlit App](https://streamlit.io)](https://streamlit.io)
-![Python](https://shields.io)
-![Architecture](https://shields.io)
-![Domain](https://shields.io)
+> **🚀 Live Interactive Demo:** [Launch Application on Streamlit Cloud](https://streamlit.app)
+> **💻 Source Code:** [GitHub Repository](https://github.com/MohammadAlwahsh/ai-rfp-cyber-compliance-poc-Itemad-MOH-Hammaidan)
+
 
 > **Live Interactive Demo:** [Launch Application on Streamlit Cloud](https://ai-rfp-cyber-compliance-poc-itemad-moh-hammaidan-e3fdsbfuwcwwb.streamlit.app/)
 
