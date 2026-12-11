@@ -4,17 +4,17 @@ from google import genai
 from google.genai import types
 import anthropic
 from openai import OpenAI
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.metrics.pairwise import cosine_similarity
 import numpy as np
-import faiss
-import time
 import io
 
 st.set_page_config(page_title="Universal Multi-LLM RFP & Security Auditor", page_icon="🛡️", layout="wide")
 st.title("🛡️ المساعد الذكي الشامل لتحليل المناقصات والتدقيق الأمني (Universal Multi-LLM RAG)")
-st.markdown("**معمارية ذكاء اصطناعي مؤسسية مرنة (Model-Agnostic Router) تدعم 7 مزودين عالميين مع توثيق إلزامي بأرقام الصفحات.**")
+st.markdown("**معمارية ذكاء اصطناعي هجينة (Local Hybrid Retrieval + Multi-LLM Router) تدعم 7 مزودين عالميين وتوثق الإجابات بأرقام الصفحات.**")
 
 PROVIDERS = {
-    "Google Gemini (مجاني)": {"type": "gemini", "model": "gemini-3.5-flash-lite", "label": "مفتاح Google Gemini API:"},
+    "Google Gemini (مجاني)": {"type": "gemini", "model": "gemini-3.5-flash-lite", "label": "مفتاح Google Gemini API (مجاني):"},
     "Anthropic Claude (Claude 3.5 Sonnet)": {"type": "anthropic", "model": "claude-3-5-sonnet-latest", "label": "مفتاح Anthropic Claude API:"},
     "OpenAI ChatGPT (GPT-4o-mini)": {"type": "openai", "url": "https://openai.com", "model": "gpt-4o-mini", "label": "مفتاح OpenAI API:"},
     "xAI Grok (Grok-2)": {"type": "openai", "url": "https://x.ai", "model": "grok-2-latest", "label": "مفتاح xAI (Grok) API:"},
@@ -27,14 +27,13 @@ with st.sidebar:
     st.header("⚙️ إعدادات النظام (Universal Router)")
     selected = st.selectbox("اختر محرك التحليل الذكي:", list(PROVIDERS.keys()))
     cfg = PROVIDERS[selected]
-    gemini_key = st.text_input("مفتاح Google Gemini API (مطلوب دائماً للفهرسة):", type="password")
-    sec_key = st.text_input(cfg["label"], type="password") if cfg["type"] != "gemini" else ""
+    api_key = st.text_input(cfg["label"], type="password")
     mode = st.selectbox("وضع التحليل:", ["تحليل كراسات المناقصات الحكومية (RFP & Bid Analysis)", "تدقيق الأمن السيبراني والشبكات (Cybersecurity & Policy Audit)"])
-    max_pages = st.slider("الحد الأقصى للصفحات المفهرسة:", 5, 100, 25)
-    st.info(f"النموذج النشط:\n**{cfg['model']}**")
+    max_pages = st.slider("الحد الأقصى للصفحات المفهرسة:", 10, 300, 150)
+    st.info(f"النموذج النشط:\n**{cfg['model']}**\n\nالفهرسة: محلية فورية (Zero API Quota)")
 
 @st.cache_data
-def extract_chunks(file_bytes, limit):
+def build_local_index(file_bytes, limit):
     reader = PdfReader(io.BytesIO(file_bytes))
     chunks = []
     for p in range(min(len(reader.pages), limit)):
@@ -45,85 +44,60 @@ def extract_chunks(file_bytes, limit):
                 sub = clean[i:i+1200]
                 if len(sub) > 50:
                     chunks.append({"text": sub, "page": p + 1})
-    return chunks, len(reader.pages)
+    if not chunks:
+        return None, None, len(reader.pages)
+    vectorizer = TfidfVectorizer(ngram_range=(1, 2))
+    matrix = vectorizer.fit_transform([c["text"] for c in chunks])
+    return chunks, (vectorizer, matrix), len(reader.pages)
 
-@st.cache_resource(show_spinner=False)
-def build_index(_chunks, _key, fid):
-    client = genai.Client(api_key=_key)
-    texts = [c["text"] for c in _chunks]
-    embs = []
-    bar = st.progress(0)
-    for i in range(0, len(texts), 10):
-        batch = texts[i:i+10]
-        for attempt in range(3):
-            try:
-                res = client.models.embed_content(model="gemini-embedding-001", contents=batch)
-                embs.extend([e.values for e in res.embeddings])
-                break
-            except Exception as e:
-                if "429" in str(e) and attempt < 2:
-                    st.toast("⏳ انتظار 20 ثانية لتجديد حصة الباقة المجانية...")
-                    time.sleep(20)
-                else:
-                    raise e
-        bar.progress(min((i + 10) / len(texts), 1.0))
-        if i + 10 < len(texts):
-            time.sleep(2)
-    bar.empty()
-    arr = np.array(embs).astype("float32")
-    idx = faiss.IndexFlatL2(arr.shape[1])
-    idx.add(arr)
-    return idx
-
-def ask_llm(cfg, g_client, s_key, sys_p, u_msg):
+def ask_llm(cfg, key, sys_p, u_msg):
+    clean_key = key.strip()
     if cfg["type"] == "gemini":
+        g_client = genai.Client(api_key=clean_key)
         r = g_client.models.generate_content(model=cfg["model"], contents=u_msg, config=types.GenerateContentConfig(system_instruction=sys_p, temperature=0.1))
         return r.text
     elif cfg["type"] == "anthropic":
-        c = anthropic.Anthropic(api_key=s_key.strip())
+        c = anthropic.Anthropic(api_key=clean_key)
         r = c.messages.create(model=cfg["model"], max_tokens=2048, temperature=0.1, system=sys_p, messages=[{"role": "user", "content": u_msg}])
         return r.content[0].text
     else:
-        o = OpenAI(api_key=s_key.strip(), base_url=cfg["url"])
+        o = OpenAI(api_key=clean_key, base_url=cfg["url"])
         r = o.chat.completions.create(model=cfg["model"], temperature=0.1, messages=[{"role": "system", "content": sys_p}, {"role": "user", "content": u_msg}])
         return r.choices[0].message.content
 
 uploaded = st.file_uploader("ارفع ملف PDF (كراسة شروط أو وثيقة سياسات أمن شبكات)", type=["pdf"])
 
-if uploaded and gemini_key:
-    if cfg["type"] != "gemini" and not sec_key:
-        st.warning(f"⚠️ يرجى إدخال {cfg['label']} في القائمة الجانبية.")
+if uploaded:
+    f_bytes = uploaded.getvalue()
+    chunks, index_data, total_p = build_local_index(f_bytes, max_pages)
+    if not chunks:
+        st.error("تعذر استخراج النص. تأكد أن الملف نصي وليس صوراً ممسوحة ضوئياً.")
     else:
-        try:
-            g_client = genai.Client(api_key=gemini_key.strip())
-            f_bytes = uploaded.getvalue()
-            with st.spinner("جاري قراءة الوثيقة وفهرسة الصفحات..."):
-                chunks, total_p = extract_chunks(f_bytes, max_pages)
-                if not chunks:
-                    st.error("تعذر استخراج النص. تأكد أن الملف نصي وليس صوراً.")
-                else:
-                    idx = build_index(chunks, gemini_key.strip(), f"{uploaded.name}_{len(f_bytes)}_{max_pages}")
-                    st.success(f"تمت فهرسة {len(chunks)} مقطعاً (من أول {min(total_p, max_pages)} صفحة من أصل {total_p}) بنجاح!")
-                    query = st.text_input("اطرح سؤالك التحليلي (بالعربية أو الإنجليزية):")
-                    if query:
-                        with st.spinner(f"جاري التحليل باستخدام {selected}..."):
-                            q_res = g_client.models.embed_content(model="gemini-embedding-001", contents=[query])
-                            q_vec = np.array([q_res.embeddings[0].values]).astype("float32")
-                            _, indices = idx.search(q_vec, k=min(6, len(chunks)))
-                            retrieved = [chunks[i] for i in indices[0]]
-                            ctx = "\n".join([f"--- [صفحة {x['page']}] ---\n{x['text']}" for x in retrieved])
-                            sys_prompt = f"أنت مهندس نشر ميداني للذكاء الاصطناعي وخبير أمن سيبراني. الوضع: {mode}. وثق كل معلومة بذكر رقم الصفحة [صفحة X] بناءً على السياق المرفق فقط. إذا لم تجد الإجابة قل بوضوح: غير مذكورة في النص المستخرج."
-                            ans = ask_llm(cfg, g_client, sec_key, sys_prompt, f"السياق:\n{ctx}\n\nالسؤال: {query}")
-                            col1, col2 = st.columns([2, 1])
-                            with col1:
-                                st.subheader(f"💡 نتيجة التحليل ({selected}):")
-                                st.markdown(ans)
-                            with col2:
-                                st.subheader("📑 الأدلة المرجعية:")
-                                for item in retrieved:
-                                    with st.expander(f"مرجع من صفحة {item['page']}"):
-                                        st.write(item["text"])
-        except Exception as e:
-            st.error(f"حدث خطأ أثناء التشغيل: {e}")
-elif uploaded and not gemini_key:
-    st.warning("⚠️ يرجى إدخال مفتاح Google Gemini API في القائمة الجانبية.")
+        st.success(f"تمت فهرسة {len(chunks)} مقطعاً (من {min(total_p, max_pages)} صفحة من أصل {total_p}) محلياً خلال ثوانٍ!")
+        if not api_key:
+            st.warning(f"⚠️ يرجى إدخال {cfg['label']} في القائمة الجانبية لبدء طرح الأسئلة.")
+        else:
+            query = st.text_input("اطرح سؤالك التحليلي (بالعربية أو الإنجليزية):")
+            if query:
+                try:
+                    with st.spinner(f"جاري التحليل باستخدام {selected}..."):
+                        vectorizer, matrix = index_data
+                        q_vec = vectorizer.transform([query])
+                        scores = cosine_similarity(q_vec, matrix).flatten()
+                        top_k = min(6, len(chunks))
+                        top_indices = np.argsort(scores)[::-1][:top_k]
+                        retrieved = [chunks[i] for i in top_indices]
+                        ctx = "\n".join([f"--- [صفحة {x['page']}] ---\n{x['text']}" for x in retrieved])
+                        sys_prompt = f"أنت مهندس نشر ميداني للذكاء الاصطناعي وخبير أمن سيبراني. الوضع: {mode}. وثق كل معلومة بذكر رقم الصفحة [صفحة X] بناءً على السياق المرفق فقط. إذا لم تجد الإجابة قل بوضوح: غير مذكورة في النص المستخرج."
+                        ans = ask_llm(cfg, api_key, sys_prompt, f"السياق:\n{ctx}\n\nالسؤال: {query}")
+                        col1, col2 = st.columns([2, 1])
+                        with col1:
+                            st.subheader(f"💡 نتيجة التحليل ({selected}):")
+                            st.markdown(ans)
+                        with col2:
+                            st.subheader("📑 الأدلة المرجعية:")
+                            for item in retrieved:
+                                with st.expander(f"مرجع من صفحة {item['page']}"):
+                                    st.write(item["text"])
+                except Exception as e:
+                    st.error(f"حدث خطأ أثناء الاتصال بالنموذج: {e}")
