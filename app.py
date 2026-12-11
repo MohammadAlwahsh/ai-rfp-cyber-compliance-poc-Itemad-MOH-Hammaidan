@@ -4,6 +4,7 @@ from google import genai
 from google.genai import types
 import numpy as np
 import faiss
+import time
 
 # إعدادات الصفحة الاحترافية
 st.set_page_config(
@@ -28,7 +29,9 @@ with st.sidebar:
         ]
     )
     
-    st.info("البنية التقنية: Hybrid Vector Search (FAISS) + Gemini 2.5 Flash مع ربط إلزامي بأرقام الصفحات لمنع الهلوسة.")
+    max_pages = st.slider("الحد الأقصى للصفحات المفهرسة (لتجنب حدود الباقة المجانية):", min_value=5, max_value=100, value=25)
+    
+    st.info("البنية التقنية: Rate-Limited Vector Indexing (FAISS) + Gemini 2.5 Flash مع ربط إلزامي بأرقام الصفحات.")
     st.markdown("---")
     st.markdown("**أمثلة لأسئلة سريعة:**")
     if "RFP" in analysis_mode:
@@ -39,35 +42,61 @@ with st.sidebar:
         st.markdown("- ما هي الثغرات أو المتطلبات غير المستوفاة حسب معايير الحماية؟")
 
 @st.cache_data
-def extract_pdf_chunks(uploaded_file):
-    reader = PdfReader(uploaded_file)
+def extract_pdf_chunks(file_bytes, max_pages_limit):
+    import io
+    reader = PdfReader(io.BytesIO(file_bytes))
     chunks = []
-    for page_num, page in enumerate(reader.pages):
-        text = page.extract_text()
+    total_pages = min(len(reader.pages), max_pages_limit)
+    for page_num in range(total_pages):
+        text = reader.pages[page_num].extract_text()
         if text and text.strip():
-            paragraphs = [p.strip() for p in text.split('\n\n') if len(p.strip()) > 40]
-            if not paragraphs:
-                paragraphs = [text.strip()]
-            for para in paragraphs:
-                chunks.append({
-                    "text": para,
-                    "page": page_num + 1
-                })
-    return chunks
+            # دمج نص الصفحة في مقاطع بحجم مناسب لتقليل استهلاك التوكنز
+            clean_text = " ".join(text.split())
+            chunk_size = 1200
+            for i in range(0, len(clean_text), chunk_size):
+                sub_text = clean_text[i:i + chunk_size]
+                if len(sub_text) > 50:
+                    chunks.append({
+                        "text": sub_text,
+                        "page": page_num + 1
+                    })
+    return chunks, len(reader.pages)
 
-def build_vector_index(chunks, client):
-    texts = [c["text"] for c in chunks]
+@st.cache_resource(show_spinner=False)
+def build_vector_index(_chunks, _api_key, file_id):
+    client = genai.Client(api_key=_api_key)
+    texts = [c["text"] for c in _chunks]
     embeddings_list = []
-    batch_size = 50
+    
+    # إرسال دفعات صغيرة مع فاصل زمني لاحترام حد 30,000 توكن/دقيقة في الباقة المجانية
+    batch_size = 10
+    progress_bar = st.progress(0)
+    
     for i in range(0, len(texts), batch_size):
         batch = texts[i:i + batch_size]
-        res = client.models.embed_content(
-            model="gemini-embedding-001",
-            contents=batch
-        )
-        for emb in res.embeddings:
-            embeddings_list.append(emb.values)
+        retries = 3
+        while retries > 0:
+            try:
+                res = client.models.embed_content(
+                    model="gemini-embedding-001",
+                    contents=batch
+                )
+                for emb in res.embeddings:
+                    embeddings_list.append(emb.values)
+                break
+            except Exception as e:
+                if "429" in str(e) and retries > 1:
+                    st.toast("⏳ تم الوصول للحد المؤقت للباقة المجانية، جاري الانتظار 20 ثانية للاستكمال تلقائياً...")
+                    time.sleep(20)
+                    retries -= 1
+                else:
+                    raise e
+        
+        progress_bar.progress(min((i + batch_size) / len(texts), 1.0))
+        if i + batch_size < len(texts):
+            time.sleep(2)  # تهدئة بسيطة لتفادي حظر السرعة
             
+    progress_bar.empty()
     embeddings = np.array(embeddings_list).astype("float32")
     dimension = embeddings.shape[1]
     index = faiss.IndexFlatL2(dimension)
@@ -78,15 +107,18 @@ uploaded_file = st.file_uploader("ارفع ملف PDF (كراسة شروط أو 
 
 if uploaded_file and api_key:
     try:
-        client = genai.Client(api_key=api_key.strip())
+        clean_key = api_key.strip()
+        client = genai.Client(api_key=clean_key)
+        file_bytes = uploaded_file.getvalue()
         
-        with st.spinner("جاري فهرسة الوثيقة وبناء قاعدة المتجهات (Vector Index)..."):
-            chunks = extract_pdf_chunks(uploaded_file)
+        with st.spinner("جاري قراءة الوثيقة وفهرسة الصفحات بذكاء..."):
+            chunks, total_doc_pages = extract_pdf_chunks(file_bytes, max_pages)
             if not chunks:
                 st.error("تعذر استخراج النص. يرجى التأكد أن الملف نصي وليس صوراً ممسوحة ضوئياً.")
             else:
-                index = build_vector_index(chunks, client)
-                st.success(f"تمت معالجة وفهرسة {len(chunks)} فقرة بنجاح!")
+                file_identifier = f"{uploaded_file.name}_{len(file_bytes)}_{max_pages}"
+                index = build_vector_index(chunks, clean_key, file_identifier)
+                st.success(f"تمت فهرسة {len(chunks)} مقطعاً (من أول {min(total_doc_pages, max_pages)} صفحة من أصل {total_doc_pages}) بنجاح! الفهرس محفوظ الآن في الذاكرة.")
 
                 user_query = st.text_input("اطرح سؤالك التحليلي (بالعربية أو الإنجليزية):")
 
