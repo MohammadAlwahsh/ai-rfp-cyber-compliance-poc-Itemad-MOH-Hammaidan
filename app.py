@@ -5,6 +5,7 @@ from google.genai import types
 import numpy as np
 import faiss
 import time
+import io
 
 # إعدادات الصفحة الاحترافية
 st.set_page_config(
@@ -31,7 +32,7 @@ with st.sidebar:
     
     max_pages = st.slider("الحد الأقصى للصفحات المفهرسة (لتجنب حدود الباقة المجانية):", min_value=5, max_value=100, value=25)
     
-    st.info("البنية التقنية: Rate-Limited Vector Indexing (FAISS) + Gemini 2.5 Flash مع ربط إلزامي بأرقام الصفحات.")
+    st.info("البنية التقنية: Rate-Limited Vector Indexing (FAISS) + Gemini 3.5 Flash-Lite مع ربط إلزامي بأرقام الصفحات.")
     st.markdown("---")
     st.markdown("**أمثلة لأسئلة سريعة:**")
     if "RFP" in analysis_mode:
@@ -43,14 +44,12 @@ with st.sidebar:
 
 @st.cache_data
 def extract_pdf_chunks(file_bytes, max_pages_limit):
-    import io
     reader = PdfReader(io.BytesIO(file_bytes))
     chunks = []
     total_pages = min(len(reader.pages), max_pages_limit)
     for page_num in range(total_pages):
         text = reader.pages[page_num].extract_text()
         if text and text.strip():
-            # دمج نص الصفحة في مقاطع بحجم مناسب لتقليل استهلاك التوكنز
             clean_text = " ".join(text.split())
             chunk_size = 1200
             for i in range(0, len(clean_text), chunk_size):
@@ -68,7 +67,6 @@ def build_vector_index(_chunks, _api_key, file_id):
     texts = [c["text"] for c in _chunks]
     embeddings_list = []
     
-    # إرسال دفعات صغيرة مع فاصل زمني لاحترام حد 30,000 توكن/دقيقة في الباقة المجانية
     batch_size = 10
     progress_bar = st.progress(0)
     
@@ -94,7 +92,7 @@ def build_vector_index(_chunks, _api_key, file_id):
         
         progress_bar.progress(min((i + batch_size) / len(texts), 1.0))
         if i + batch_size < len(texts):
-            time.sleep(2)  # تهدئة بسيطة لتفادي حظر السرعة
+            time.sleep(2)
             
     progress_bar.empty()
     embeddings = np.array(embeddings_list).astype("float32")
@@ -147,7 +145,7 @@ if uploaded_file and api_key:
                         3. قدم الإجابة في شكل نقاط تنفيذية واضحة أو جدول امتثال (Compliance Matrix) عند الطلب."""
 
                         response = client.models.generate_content(
-                            model="gemini-2.5-flash",
+                            model="gemini-3.5-flash-lite",
                             contents=f"السياق المستخرج:\n{context_str}\n\nالسؤال: {user_query}",
                             config=types.GenerateContentConfig(
                                 system_instruction=system_prompt,
