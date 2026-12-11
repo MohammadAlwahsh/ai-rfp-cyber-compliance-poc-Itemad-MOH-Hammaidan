@@ -15,12 +15,12 @@ st.markdown("**معمارية ذكاء اصطناعي هجينة (Local Hybrid R
 
 PROVIDERS = {
     "Google Gemini (مجاني)": {"type": "gemini", "model": "gemini-3.5-flash-lite", "label": "مفتاح Google Gemini API (مجاني):"},
+    "FreeAI / OpenRouter (توجيه مجاني تلقائي)": {"type": "openai", "url": "https://openrouter.ai", "model": "openrouter/free", "label": "مفتاح OpenRouter / FreeAI API:"},
     "Anthropic Claude (Claude 3.5 Sonnet)": {"type": "anthropic", "model": "claude-3-5-sonnet-latest", "label": "مفتاح Anthropic Claude API:"},
     "OpenAI ChatGPT (GPT-4o-mini)": {"type": "openai", "url": "https://openai.com", "model": "gpt-4o-mini", "label": "مفتاح OpenAI API:"},
     "xAI Grok (Grok-2)": {"type": "openai", "url": "https://x.ai", "model": "grok-2-latest", "label": "مفتاح xAI (Grok) API:"},
     "DeepSeek (DeepSeek-Chat)": {"type": "openai", "url": "https://deepseek.com", "model": "deepseek-chat", "label": "مفتاح DeepSeek API:"},
-    "Z.ai / Zhipu (GLM-4-Plus)": {"type": "openai", "url": "https://bigmodel.cn", "model": "glm-4-plus", "label": "مفتاح Z.ai (Zhipu GLM) API:"},
-    "FreeAI / OpenRouter (نماذج مجانية)": {"type": "openai", "url": "https://openrouter.ai", "model": "meta-llama/llama-3.3-70b-instruct:free", "label": "مفتاح OpenRouter / FreeAI API:"}
+    "Z.ai / Zhipu (GLM-4-Plus)": {"type": "openai", "url": "https://bigmodel.cn", "model": "glm-4-plus", "label": "مفتاح Z.ai (Zhipu GLM) API:"}
 }
 
 with st.sidebar:
@@ -84,7 +84,7 @@ if uploaded:
                         vectorizer, matrix = index_data
                         q_vec = vectorizer.transform([query])
                         scores = cosine_similarity(q_vec, matrix).flatten()
-                        top_k = min(6, len(chunks))
+                        top_k = min(8, len(chunks))
                         top_indices = np.argsort(scores)[::-1][:top_k]
                         retrieved = [chunks[i] for i in top_indices]
                         ctx = "\n".join([f"--- [صفحة {x['page']}] ---\n{x['text']}" for x in retrieved])
